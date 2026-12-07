@@ -725,6 +725,11 @@ body.restrito #acoes-wrap{display:none!important}
       </div>
       <div class="card" id="dd-scan-card">
         <div class="ct">📷 Conferência — bipar produtos recebidos</div>
+        <div class="seg" style="margin-bottom:6px">
+          <div class="seg-b on" id="dd-m-LOTE" onclick="devModo('LOTE')">📦 Lote / caixa</div>
+          <div class="seg-b" id="dd-m-AVULSO" onclick="devModo('AVULSO')">👟 Avulso · EAN13</div>
+        </div>
+        <div class="sh-sub" id="dd-modo-hint" style="margin-bottom:8px"></div>
         <div class="row">
           <input id="dd-scan" class="scan-inp" type="text" inputmode="numeric" oninput="devScanAuto()" placeholder="Código de barras..." autocomplete="off" autocorrect="off" spellcheck="false">
           <button class="btn-go blue" onclick="devScan()">+</button>
@@ -1290,7 +1295,7 @@ body.restrito #acoes-wrap{display:none!important}
 <div class="toast" id="toast"></div>
 <script>
 // ═════════════════════ CONFIG ═════════════════════
-const APP_VERSION='V1.40';
+const APP_VERSION='V1.41';
 const SUPA_URL='https://wureelywtpcdxbmyblqj.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind1cmVlbHl3dHBjZHhibXlibHFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2NTQ0ODYsImV4cCI6MjA5NzIzMDQ4Nn0.iOeWR4D_l40TIB71BLp6ne76sg9P5JQsjjIi_VGGWMw';
 const INV_PADRAO='Julho-2026';
@@ -2111,7 +2116,7 @@ function vbExport(){
 // ═════════════ DEVOLUÇÃO × VENDA (Dashboard Expedição: avacy_records / avacy_status) ═════════════
 let DN_VENDA=null, _dnChaveTent='', DEV_VITENS=null, _ddTmr=0;
 function ddMsg(tipo,html){ const el=$('dd-ls'); el.className='lsbar '+tipo; el.innerHTML=html; if(tipo==='err'){ const c=$('dd-scan-card'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); } }
-function devScanAuto(){ clearTimeout(_ddTmr); const v=$('dd-scan').value.trim(); if(/^\d{8}$|^\d{12,14}$/.test(v)) _ddTmr=setTimeout(devScan,v.length===14?60:350); }
+function devScanAuto(){ clearTimeout(_ddTmr); const v=$('dd-scan').value.trim(); if(/^\d{8}$|^\d{12,14}$/.test(v)) _ddTmr=setTimeout(devScan,v.length===14?60:(v.length===13&&DEV_MODO==='AVULSO')?80:350); }
 async function dnVendaBuscar(val,silent){
   const raw=String(val??$('dn-venda').value).trim(); if(!raw) return;
   const k=limpaChave(raw); const sb=getSB(); let rows=[];
@@ -2159,10 +2164,14 @@ function renderVendaItens(){
   const G={}; DEV_VITENS.forEach(v=>{ const x=G[v.gtin]=G[v.gtin]||{gtin:v.gtin,descr:v.descricao,pares:0,vol:0,ends:[]}; x.pares+=Number(v.qtd_pares)||0; x.vol+=Number(v.qtd_vol)||0; (v.enderecos||[]).forEach(e=>x.ends.push(e.endereco)); });
   const L=Object.values(G); let tv=0, td=0;
   $('dd-venda').innerHTML=`<div class="pos-wrap"><table class="tbl"><thead><tr><th class="c-ean">EAN</th><th>Descrição</th><th class="r">Vendido (vol.)</th><th class="r">Devolvido</th><th></th></tr></thead><tbody>${L.map(x=>{
-    const dv=DEV_ITENS.filter(i=>i.gtin===x.gtin).reduce((s,i)=>s+Number(i.qtd),0); tv+=x.vol; td+=dv;
-    const tag=dv===0?'<span class="tag t-mut">—</span>':dv<x.vol?'<span class="tag t-ylw">parcial</span>':dv===x.vol?'<span class="tag t-grn">total</span>':'<span class="tag t-red">acima</span>';
-    return `<tr><td class="c-ean pos-ean">${esc(x.gtin)}</td><td><span class="pos-ean pos-ean-m">${esc(x.gtin)}</span>${esc(x.descr||'')}<div class="pos-sub">${fmt(x.pares)} pares${x.ends.length?' · saiu de '+esc([...new Set(x.ends)].join(', ')):''}</div></td><td class="r"><b>${fmt(x.vol)}</b></td><td class="r"><b class="${dv?'c-grn':''}">${fmt(dv)}</b></td><td class="r">${tag}</td></tr>`;}).join('')}</tbody></table></div>`;
-  const fora=DEV_ITENS.filter(i=>!G[i.gtin]).reduce((s,i)=>s+Number(i.qtd),0);
+    const dv=DEV_ITENS.filter(i=>i.gtin===x.gtin).reduce((s,i)=>s+Number(i.qtd),0);
+    const ek=dunParaEan(x.gtin), av=DEV_ITENS.filter(i=>devAvulso(i)&&eanKey(i.gtin)===ek).reduce((s,i)=>s+Number(i.qtd),0);
+    const ppv=x.vol?x.pares/x.vol:0, eq=Math.round((dv+(ppv&&av?av/ppv:0))*100)/100; tv+=x.vol; td+=eq;
+    const tag=eq===0?'<span class="tag t-mut">—</span>':eq<x.vol?'<span class="tag t-ylw">parcial</span>':eq===x.vol?'<span class="tag t-grn">total</span>':'<span class="tag t-red">acima</span>';
+    return `<tr><td class="c-ean pos-ean">${esc(x.gtin)}</td><td><span class="pos-ean pos-ean-m">${esc(x.gtin)}</span>${esc(x.descr||'')}<div class="pos-sub">${fmt(x.pares)} pares${x.ends.length?' · saiu de '+esc([...new Set(x.ends)].join(', ')):''}</div></td><td class="r"><b>${fmt(x.vol)}</b></td><td class="r"><b class="${dv?'c-grn':''}">${fmt(dv)}</b>${av?`<div class="pos-sub c-grn">+${fmt(av)} par(es) avulso(s)</div>`:''}</td><td class="r">${tag}</td></tr>`;}).join('')}</tbody></table></div>`;
+  const ksV=new Set(L.map(x=>dunParaEan(x.gtin)));
+  const fora=DEV_ITENS.filter(i=>!G[i.gtin]&&!(devAvulso(i)&&ksV.has(eanKey(i.gtin)))).reduce((s,i)=>s+Number(i.qtd),0);
+  td=Math.round(td*100)/100;
   $('dd-venda-tot').textContent=`devolvido ${fmt(td)} de ${fmt(Math.round(tv*100)/100)} vol.${fora?' · '+fmt(fora)+' fora da NF':''}`;
 }
 
@@ -2191,7 +2200,7 @@ function renderPrtA(){
   if(!L.length){ $('pa-list').innerHTML='<div class="empty">'+(PA_OK?'Nenhum OK nos últimos 30 dias':'Nada aguardando ajuste ✓')+'</div>'; return; }
   $('pa-list').innerHTML=`<table class="tbl"><thead><tr><th>Devolução</th><th>EAN</th><th>Descrição</th><th class="r">Qtd</th><th>Tratativa</th><th>Tratado</th><th></th></tr></thead><tbody>${L.map(i=>{ const d=i.dev_devolucoes||{};
     return `<tr><td style="white-space:nowrap"><a href="#" onclick="goTab('dev');devAbrir(${d.id});return false" style="color:var(--acc);font-weight:700">#${d.id}</a> ${d.nf_numero?'NF '+esc(d.nf_numero):''}${d.venda_nf?'<div class="pos-sub">venda '+esc(String(d.venda_nf).replace(/^0+/,''))+'</div>':''}<div class="pos-sub">${esc(cut(d.cliente||'',26))}</div></td>
-      <td class="pos-ean">${esc(i.gtin)}</td><td>${esc(i.descricao||'')}</td><td class="r"><b>${fmt(i.qtd)}</b></td>
+      <td class="pos-ean">${esc(i.gtin)}${devAvulso(i)?`<div class="pos-sub">👟 avulso${i.marca?' · '+esc(i.marca):''}</div>`:''}</td><td>${esc(i.descricao||'')}</td><td class="r"><b>${fmt(i.qtd)}</b>${devAvulso(i)?'<div class="pos-sub">pares</div>':''}</td>
       <td><span class="tag ${i.tratativa==='RETORNO ESTOQUE'?'t-grn':i.tratativa==='AVARIA'||i.tratativa==='DESCARTE'?'t-red':'t-pur'}">${esc(i.tratativa)}</span>${i.endereco?'<div class="pos-sub">📍 <b class="c-ylw">'+esc(i.endereco)+'</b></div>':''}</td>
       <td style="white-space:nowrap" class="pos-sub">${esc(i.tratado_por||'')}<br>${fmtDT(i.tratado_em)}${i.protheus_ok?`<br><span class="c-grn">OK ${esc(i.protheus_por||'')} ${fmtDT(i.protheus_em)}</span>`:''}</td>
       <td class="r">${i.protheus_ok?`<button class="btn btn-ghost btn-sm" onclick="prtOk(${i.id},false)">Desfazer</button>`:`<button class="btn btn-pur btn-sm" onclick="prtOk(${i.id},true)">✓ OK</button>`}</td></tr>`;}).join('')}</tbody></table>`;
@@ -2559,7 +2568,7 @@ async function devAbrir(id){
   ]);
   if(e1||e2){ toast('Erro ao abrir devolução',1); return; }
   DEV_CUR=d; DEV_ITENS=its||[]; $('dd-ls').innerHTML=''; $('dd-ls').className='lsbar'; DEV_VITENS=null;
-  devShow('det'); renderDevDet(); renderDevItens(); devVendaItens(); fotoCarregar(); comCarregar();
+  devShow('det'); devModo(DEV_MODO,true); renderDevDet(); renderDevItens(); devVendaItens(); fotoCarregar(); comCarregar();
   if(d.status!=='CANCELADA') focusLater('dd-scan');
 }
 function renderDevDet(){
@@ -2581,15 +2590,15 @@ function renderDevItens(){
   $('dd-pend-n').textContent=pend.length?'· '+fmt(pend.reduce((s,i)=>s+Number(i.qtd),0))+' un.':'';
   $('dd-trat-n').textContent=trat.length?'· '+fmt(trat.reduce((s,i)=>s+Number(i.qtd),0))+' un.':'';
   $('dd-trat-all').classList.toggle('hide',canc||pend.length<2);
-  $('dd-pend').innerHTML=pend.length?pend.map(i=>`<div class="irow"><div class="ibody"><div class="iean">${esc(i.gtin)}</div><div class="inm">${esc(i.descricao)}</div><div class="isub">${esc(i.marca||'')}</div></div>
-      <div class="iright"><div class="iqty ${canc?'':'tap'}" ${canc?'':`onclick="devEditQtd(${i.id})"`}>${fmt(i.qtd)}</div></div>
+  $('dd-pend').innerHTML=pend.length?pend.map(i=>`<div class="irow"><div class="ibody"><div class="iean">${esc(i.gtin)}</div><div class="inm">${esc(i.descricao)}</div><div class="isub">${devAvulso(i)?'<span class="tag t-cyn">👟 par avulso</span> ':''}${esc(i.marca||'')}</div></div>
+      <div class="iright"><div class="iqty ${canc?'':'tap'}" ${canc?'':`onclick="devEditQtd(${i.id})"`}>${fmt(i.qtd)}</div>${devAvulso(i)?'<div class="isub">pares</div>':''}</div>
       ${canc?'':`<button class="btn btn-acc btn-sm" onclick="openTrat(${i.id})">Tratar</button><button class="ibtn" onclick="devDelItem(${i.id})">✕</button>`}</div>`).join('')
     :'<div class="empty">'+(DEV_ITENS.length?'Tudo tratado ✓':'Bipe os produtos que chegaram')+'</div>';
   $('dd-trat').innerHTML=trat.length?trat.map(i=>`<div class="irow"><div class="ibody"><div class="iean">${esc(i.gtin)}</div><div class="inm">${esc(i.descricao)}</div>
-      <div class="isub"><span class="tag ${i.tratativa==='RETORNO ESTOQUE'?'t-grn':i.tratativa==='AVARIA'||i.tratativa==='DESCARTE'?'t-red':'t-pur'}">${esc(i.tratativa)}</span>${i.endereco?' 📍 <b class="c-ylw">'+esc(i.endereco)+'</b>':''}</div>
+      <div class="isub">${devAvulso(i)?'<span class="tag t-cyn">👟 par avulso</span> ':''}<span class="tag ${i.tratativa==='RETORNO ESTOQUE'?'t-grn':i.tratativa==='AVARIA'||i.tratativa==='DESCARTE'?'t-red':'t-pur'}">${esc(i.tratativa)}</span>${i.endereco?' 📍 <b class="c-ylw">'+esc(i.endereco)+'</b>':''}</div>
       <div class="isub">${esc(i.tratado_por||'')} · ${fmtDT(i.tratado_em)}${i.obs?' · '+esc(i.obs):''}</div>
       <div class="isub">${i.protheus_ok?`<span class="tag t-grn">✓ Protheus OK</span> ${esc(i.protheus_por||'')} · ${fmtDT(i.protheus_em)}`:DEV_CUR.cix_status==='OK'?'<span class="tag t-pur">⏳ Aguardando ajuste no Protheus</span>':'<span class="tag t-ylw">⏳ Aguardando OK do CIX</span>'}</div></div>
-      <div class="iright"><div class="iqty">${fmt(i.qtd)}</div></div>
+      <div class="iright"><div class="iqty">${fmt(i.qtd)}</div>${devAvulso(i)?'<div class="isub">pares</div>':''}</div>
       ${canc?'':isAdm()&&(i.protheus_ok||DEV_CUR.cix_status==='OK')?(i.protheus_ok?`<button class="btn btn-ghost btn-sm" onclick="prtOk(${i.id},false)">Desfazer</button>`:`<button class="btn btn-pur btn-sm" onclick="prtOk(${i.id},true)">✓ OK Protheus</button>`):''}</div>`).join(''):'<div class="empty">Nenhum item tratado</div>';
   renderCix();
 }
@@ -2598,16 +2607,62 @@ async function devRefreshHead(){
   if(data){ DEV_CUR=data; renderDevDet(); }
 }
 let DEV_Q=Promise.resolve();
+// V1.41 — modo de bipagem: LOTE (código da caixa, conta volumes) ou AVULSO (EAN13 do par, conta pares, cadastro SB1).
+// Item avulso é gravado com o EAN13 (8–13 dígitos); item de lote sempre tem 14 dígitos (normG) — é assim que se distinguem.
+let DEV_MODO='LOTE'; try{ DEV_MODO=localStorage.getItem('cm_dev_modo')==='AVULSO'?'AVULSO':'LOTE'; }catch(e){}
+function devAvulso(i){ return /^\d{8,13}$/.test(String(i&&i.gtin||'')); }
+function devModo(m,silent){
+  DEV_MODO=m==='AVULSO'?'AVULSO':'LOTE'; try{ localStorage.setItem('cm_dev_modo',DEV_MODO); }catch(e){}
+  ['LOTE','AVULSO'].forEach(x=>{ const b=$('dd-m-'+x); if(b) b.classList.toggle('on',x===DEV_MODO); });
+  const av=DEV_MODO==='AVULSO';
+  $('dd-scan').placeholder=av?'EAN13 do par...':'Código da caixa (lote)...';
+  $('dd-modo-hint').innerHTML=av?'Bipe o <b>EAN13 do par</b> — cada bipe soma <b>1 par</b> (busca no cadastro SB1).'
+    :'Bipe o <b>código da caixa</b> — cada bipe soma <b>1 volume</b>. Se bipar um EAN13 de par, ele entra como avulso automaticamente.';
+  if(!silent) focusLater('dd-scan');
+}
 function devScan(){
   const inp=$('dd-scan'); const raw=inp.value.trim(); inp.value=''; inp.focus(); if(!raw) return;
   clearTimeout(_ddTmr);
   if(!isCode(raw)){ beep(false); ddMsg('err','✖ Código inválido: <b>'+esc(raw)+'</b>'); return; }
-  const g=normG(raw), devId=DEV_CUR.id;
-  DEV_Q=DEV_Q.then(()=>devAddItem(g,devId)).catch(e=>{ beep(false); toast('Erro: '+(e.message||e),1,4000); });
+  const devId=DEV_CUR.id;
+  if(DEV_MODO==='AVULSO'){
+    if(raw.length===14&&raw[0]!=='0'){ beep(false); ddMsg('err',`✖ Este é um código de caixa (lote) — para bipar caixas use <b>📦 Lote / caixa</b><span class="lsean">${esc(raw)}</span>`); return; }
+    DEV_Q=DEV_Q.then(()=>devAddAvulso(raw,devId,false)).catch(e=>{ beep(false); toast('Erro: '+(e.message||e),1,4000); });
+    return;
+  }
+  const g=normG(raw);
+  DEV_Q=DEV_Q.then(()=>devAddItem(g,devId,raw)).catch(e=>{ beep(false); toast('Erro: '+(e.message||e),1,4000); });
 }
-async function devAddItem(g,devId){
+// pares vendidos na NF de origem que correspondem a um EAN13 (caixa DUN-14 → EAN13 do par)
+function devVendAvulso(ean){
+  if(!DEV_VITENS||!DEV_VITENS.length) return null; const k=eanKey(ean);
+  const L=DEV_VITENS.filter(v=>dunParaEan(v.gtin)===k); if(!L.length) return null;
+  return {pares:L.reduce((s,v)=>s+(Number(v.qtd_pares)||0),0)};
+}
+async function devAddAvulso(raw,devId,auto,sp){
+  if(!DEV_CUR||DEV_CUR.id!==devId) return;
+  let p=sp; if(p===undefined){ try{ p=await peProduto(eanKey(eanNorm(raw))); }catch(e){ p=null; } }
+  let ean=p&&p.ean13?eanNorm(p.ean13):eanNorm(raw); if(!/^\d{8,13}$/.test(ean)) ean=eanNorm(raw);
+  if(!/^\d{8,13}$/.test(ean)){ beep(false); ddMsg('err','✖ EAN inválido para par avulso: <b>'+esc(raw)+'</b>'); return; }
+  const sb=getSB();
+  let it=DEV_ITENS.find(x=>x.gtin===ean&&x.tratativa==='PENDENTE');
+  if(it){ const {error}=await sb.from('dev_itens').update({qtd:Number(it.qtd)+1}).eq('id',it.id); if(error) throw error; it.qtd=Number(it.qtd)+1; }
+  else { const {data,error}=await sb.from('dev_itens').insert({dev_id:devId,gtin:ean,descricao:p?p.descricao:'NÃO CADASTRADO NO SB1',marca:p&&p.codigo?'Cód. '+p.codigo:''}).select().single(); if(error) throw error; DEV_ITENS.push(data); it=data; }
+  const vend=devVendAvulso(ean), devd=DEV_ITENS.filter(x=>x.gtin===ean).reduce((s,x)=>s+Number(x.qtd),0);
+  const pr=n=>fmt(n)+(Number(n)===1?' par':' pares');
+  const autoTag=auto?' <span class="tag t-cyn">EAN13 → avulso</span>':'';
+  if(!p){ beep(false); ddMsg('warn',`⚠ EAN não encontrado no cadastro SB1 — registrado como par avulso <b>· ${pr(it.qtd)}</b>${autoTag}<span class="lsean">${esc(ean)}</span>`); }
+  else if(DEV_VITENS&&DEV_VITENS.length&&!vend){ beep(false); ddMsg('warn',`⚠ Par NÃO consta na NF de venda — ${esc(cut(p.descricao,36))} <b>· ${pr(it.qtd)}</b>${autoTag}<span class="lsean">${esc(ean)}${p.codigo?' · cód. '+esc(p.codigo):''}</span>`); }
+  else if(vend&&devd>vend.pares){ beep(false); ddMsg('warn',`⚠ Devolvendo mais pares que o vendido (${fmt(devd)} de ${fmt(vend.pares)}) — ${esc(cut(p.descricao,30))}${autoTag}<span class="lsean">${esc(ean)}</span>`); }
+  else { beep(true); ddMsg('ok',`✔ 👟 <span class="lsnm">${esc(cut(p.descricao,40))}</span> <b>· ${pr(it.qtd)}</b>${vend?` <span class="tag t-grn">${fmt(devd)}/${fmt(vend.pares)} pares da venda</span>`:''}${autoTag}<span class="lsean">${esc(ean)}${p.codigo?' · cód. '+esc(p.codigo):''} · par avulso</span>`); }
+  renderDevItens(); renderVendaItens();
+  if(DEV_CUR.status!=='RECEBIDA'&&DEV_CUR.status!=='EM TRATATIVA') devRefreshHead();
+}
+async function devAddItem(g,devId,raw){
   if(!DEV_CUR||DEV_CUR.id!==devId) return;
   const p=await lookupProd(g); const sb=getSB();
+  // EAN13 de par bipado no modo Lote: se não é código de caixa e existe no SB1, entra como avulso
+  if(!p.found&&raw){ const e=eanNorm(raw); if(/^\d{8,13}$/.test(e)){ let sp=null; try{ sp=await peProduto(eanKey(e)); }catch(x){} if(sp) return devAddAvulso(raw,devId,true,sp); } }
   let it=DEV_ITENS.find(x=>x.gtin===g&&x.tratativa==='PENDENTE');
   if(it){ const {error}=await sb.from('dev_itens').update({qtd:Number(it.qtd)+1}).eq('id',it.id); if(error) throw error; it.qtd=Number(it.qtd)+1; }
   else { const {data,error}=await sb.from('dev_itens').insert({dev_id:devId,gtin:g,descricao:p.descr,marca:p.marca||''}).select().single(); if(error) throw error; DEV_ITENS.push(data); it=data; }
@@ -2669,17 +2724,21 @@ function openTrat(id){
   TR={id,trat:null};
   const pend=DEV_ITENS.filter(i=>i.tratativa==='PENDENTE');
   if(id===null){
-    $('tr-prod').innerHTML=`<b>Todos os pendentes</b> — ${pend.length} produto(s) · ${fmt(pend.reduce((s,i)=>s+Number(i.qtd),0))} un.`;
+    const nAv=pend.filter(devAvulso).length;
+    $('tr-prod').innerHTML=`<b>Todos os pendentes</b> — ${pend.length} produto(s) · ${fmt(pend.reduce((s,i)=>s+Number(i.qtd),0))} un.`+(nAv?`<br><span class="c-ylw">👟 ${nAv} item(ns) avulso(s) em pares — no retorno ao estoque entram no endereço pelo EAN13, separados das caixas.</span>`:'');
     $('tr-qtd-wrap').classList.add('hide');
   } else {
     const it=DEV_ITENS.find(x=>x.id===id);
-    $('tr-prod').innerHTML=`<span class="mono">${esc(it.gtin)}</span><br><b>${esc(it.descricao)}</b><br>Pendente: <b>${fmt(it.qtd)}</b> un.`;
+    const av=devAvulso(it);
+    $('tr-prod').innerHTML=`<span class="mono">${esc(it.gtin)}</span>${av?' <span class="tag t-cyn">👟 par avulso</span>':''}<br><b>${esc(it.descricao)}</b><br>Pendente: <b>${fmt(it.qtd)}</b> ${av?'par(es)':'un.'}`+(av?'<br><span class="c-ylw">No retorno ao estoque o par entra no endereço pelo EAN13, separado das caixas.</span>':'');
     $('tr-qtd-wrap').classList.remove('hide'); $('tr-qtd').value=it.qtd; $('tr-qtd').max=it.qtd;
   }
   $('tr-opts').innerHTML=TRATATIVAS.map(t=>`<div class="trat-b" data-t="${t}" onclick="selTrat('${t}')">${t==='RETORNO ESTOQUE'?'📦 ':t==='AVARIA'?'💥 ':t==='DESCARTE'?'🗑 ':t==='DEVOLVER FORNECEDOR'?'🏭 ':t==='REFATURAR'?'🧾 ':'• '}${t}</div>`).join('');
   $('tr-end').value=''; $('tr-end-info').textContent=''; $('tr-obs').value='';
   $('tr-end-wrap').classList.add('hide');
   { const gs=id===null?[...new Set(pend.map(i=>i.gtin))]:[DEV_ITENS.find(x=>x.id===id).gtin];
+    const kAv=new Set(gs.filter(g=>/^\d{8,13}$/.test(g)).map(eanKey));
+    if(kAv.size) Object.keys(BY_GTIN).forEach(k=>{ if(k.length===14&&kAv.has(dunParaEan(k))&&!gs.includes(k)) gs.push(k); });
     const E={}; gs.forEach(g=>(BY_GTIN[g]||[]).filter(r=>r.qtd>0).forEach(r=>{E[r.endereco]=(E[r.endereco]||0)+r.qtd;}));
     const ks=Object.keys(E).sort((a,b)=>E[b]-E[a]).slice(0,8);
     $('tr-sug').innerHTML=ks.length?'<span class="sh-sub" style="width:100%">Onde este produto já está guardado:</span>'+ks.map(a=>`<button class="chip" onclick="$('tr-end').value='${esc(a)}';trEndInfo()">📍 ${esc(a)} · ${fmt(E[a])}</button>`).join(''):'<span class="sh-sub">Produto sem saldo em endereços — bipe o endereço de guarda.</span>'; }
@@ -4305,13 +4364,13 @@ async function exportDevs(){
   try{
     const D=await fetchAll('dev_devolucoes','*, dev_itens(*)');
     const cab=[['ID','Status','NF','Série','Chave','Emitente','UF','Emissão','Cliente','Motivo','Transportadora','Volumes','Recebido em','Recebido por','Concluído em','Itens (un.)','Pendentes (un.)','Obs']];
-    const its=[['ID dev.','NF','Cliente','GTIN','Descrição','Marca','Qtd','Tratativa','Endereço retorno','Tratado por','Tratado em','Obs']];
+    const its=[['ID dev.','NF','Cliente','GTIN','Tipo','Descrição','Marca / Cód.','Qtd','Tratativa','Endereço retorno','Tratado por','Tratado em','Obs']];
     D.forEach(d=>{
       const I=d.dev_itens||[]; const tot=I.reduce((s,i)=>s+Number(i.qtd),0), pend=I.filter(i=>i.tratativa==='PENDENTE').reduce((s,i)=>s+Number(i.qtd),0);
       cab.push([d.id,d.status,d.nf_numero||'',d.nf_serie||'',d.chave||'',fmtDoc(d.cnpj_emit),d.uf||'',d.emissao||'',d.cliente||'',d.motivo||'',d.transportadora||'',d.volumes??'',fmtDT(d.recebido_em),d.recebido_por||'',fmtDT(d.concluido_em),tot,pend,d.obs||'']);
-      I.forEach(i=>its.push([d.id,d.nf_numero||'',d.cliente||'',i.gtin,i.descricao||'',i.marca||'',Number(i.qtd),i.tratativa,i.endereco||'',i.tratado_por||'',fmtDT(i.tratado_em),i.obs||'']));
+      I.forEach(i=>its.push([d.id,d.nf_numero||'',d.cliente||'',i.gtin,devAvulso(i)?'Avulso (pares)':'Lote (vol.)',i.descricao||'',i.marca||'',Number(i.qtd),i.tratativa,i.endereco||'',i.tratado_por||'',fmtDT(i.tratado_em),i.obs||'']));
     });
-    xlsxSave([['Devoluções',cab,[6,13,10,6,46,20,4,9,30,26,20,8,17,16,17,10,12,30]],['Itens',its,[7,10,28,16,40,14,6,20,14,16,17,24]]],'devolucoes');
+    xlsxSave([['Devoluções',cab,[6,13,10,6,46,20,4,9,30,26,20,8,17,16,17,10,12,30]],['Itens',its,[7,10,28,16,14,40,14,6,20,14,16,17,24]]],'devolucoes');
   }catch(e){ toast('Erro: '+(e.message||e),1); }
 }
 function openQR(){
