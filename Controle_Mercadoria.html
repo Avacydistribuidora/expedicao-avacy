@@ -1295,7 +1295,7 @@ body.restrito #acoes-wrap{display:none!important}
 <div class="toast" id="toast"></div>
 <script>
 // ═════════════════════ CONFIG ═════════════════════
-const APP_VERSION='V1.41';
+const APP_VERSION='V1.42';
 const SUPA_URL='https://wureelywtpcdxbmyblqj.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind1cmVlbHl3dHBjZHhibXlibHFqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2NTQ0ODYsImV4cCI6MjA5NzIzMDQ4Nn0.iOeWR4D_l40TIB71BLp6ne76sg9P5JQsjjIi_VGGWMw';
 const INV_PADRAO='Julho-2026';
@@ -2599,7 +2599,8 @@ function renderDevItens(){
       <div class="isub">${esc(i.tratado_por||'')} · ${fmtDT(i.tratado_em)}${i.obs?' · '+esc(i.obs):''}</div>
       <div class="isub">${i.protheus_ok?`<span class="tag t-grn">✓ Protheus OK</span> ${esc(i.protheus_por||'')} · ${fmtDT(i.protheus_em)}`:DEV_CUR.cix_status==='OK'?'<span class="tag t-pur">⏳ Aguardando ajuste no Protheus</span>':'<span class="tag t-ylw">⏳ Aguardando OK do CIX</span>'}</div></div>
       <div class="iright"><div class="iqty">${fmt(i.qtd)}</div>${devAvulso(i)?'<div class="isub">pares</div>':''}</div>
-      ${canc?'':isAdm()&&(i.protheus_ok||DEV_CUR.cix_status==='OK')?(i.protheus_ok?`<button class="btn btn-ghost btn-sm" onclick="prtOk(${i.id},false)">Desfazer</button>`:`<button class="btn btn-pur btn-sm" onclick="prtOk(${i.id},true)">✓ OK Protheus</button>`):''}</div>`).join(''):'<div class="empty">Nenhum item tratado</div>';
+      ${canc?'':isAdm()&&(i.protheus_ok||DEV_CUR.cix_status==='OK')?(i.protheus_ok?`<button class="btn btn-ghost btn-sm" onclick="prtOk(${i.id},false)">Desfazer</button>`:`<button class="btn btn-pur btn-sm" onclick="prtOk(${i.id},true)">✓ OK Protheus</button>`):''}
+      ${canc||(i.protheus_ok&&!isAdm())?'':`<button class="ibtn" title="Excluir este item (a devolução continua)" onclick="devDelTratado(${i.id})">🗑</button>`}</div>`).join(''):'<div class="empty">Nenhum item tratado</div>';
   renderCix();
 }
 async function devRefreshHead(){
@@ -2691,6 +2692,43 @@ async function devDelItem(id){
   const it=DEV_ITENS.find(x=>x.id===id); if(!confirm('Remover '+cut(it.descricao,40)+' ('+fmt(it.qtd)+' un.)?')) return;
   const {error}=await getSB().from('dev_itens').delete().eq('id',id); if(error) return toast('Erro: '+error.message,1);
   DEV_ITENS=DEV_ITENS.filter(x=>x.id!==id); renderDevItens(); renderVendaItens(); devRefreshHead();
+}
+// V1.42 — excluir item já tratado sem excluir a devolução. RETORNO ESTOQUE é estornado do endereço.
+async function devDelTratado(id){
+  const it=DEV_ITENS.find(x=>x.id===id); if(!it) return; const d=DEV_CUR;
+  const un=devAvulso(it)?'par(es)':'un.';
+  if(it.protheus_ok&&!isAdm()) return toast('Item já com OK do Protheus — só o administrador pode excluir',1);
+  let msg=`Excluir o item tratado?\n\n${cut(it.descricao,50)}\n${fmt(it.qtd)} ${un} · ${it.tratativa}${it.endereco?' · '+it.endereco:''}\n\nA devolução continua registrada.`;
+  if(it.protheus_ok) msg+='\n\n⚠ Este item já tem OK do Protheus — confira o ajuste no Protheus.';
+  let est=0;
+  if(it.tratativa==='RETORNO ESTOQUE'&&it.endereco){
+    const sd=saldoAt(it.gtin,it.endereco); est=Math.min(Number(it.qtd),Math.max(0,sd));
+    msg+=est>=Number(it.qtd)?`\n\n📦 ${fmt(est)} ${un} serão retirados do endereço ${it.endereco} (estorno do retorno).`
+      :est>0?`\n\n⚠ O endereço ${it.endereco} só tem ${fmt(sd)} — serão estornados ${fmt(est)} de ${fmt(it.qtd)}.`
+      :`\n\n⚠ O endereço ${it.endereco} está sem saldo deste produto — nada será estornado.`;
+  }
+  if(!confirm(msg)) return;
+  const sb=getSB();
+  if(est>0){
+    const {error}=await sb.rpc('est_movimentar',{p_tipo:'SAIDA',p_gtin:it.gtin,p_descricao:it.descricao||'',p_marca:it.marca||'',p_origem:it.endereco,p_destino:null,p_qtd:est,p_motivo:'Estorno devolução #'+d.id+' — item excluído',p_operador:CU.name,p_ref:'DEV#'+d.id});
+    if(error){ beep(false); return toast('Erro no estorno do estoque: '+error.message,1,5000); }
+    applyLocal(it.gtin,it.endereco,-est,it.descricao,it.marca);
+  }
+  const {error}=await sb.from('dev_itens').delete().eq('id',id);
+  if(error){ beep(false); return toast('Erro ao excluir: '+error.message+(est>0?' (o estorno do estoque já foi feito)':''),1,6000); }
+  DEV_ITENS=DEV_ITENS.filter(x=>x.id!==id);
+  await comAdd(`🗑 Item excluído: ${it.gtin} ${cut(it.descricao,40)} · ${fmt(it.qtd)} ${un} · ${it.tratativa}${est?` · estornado ${fmt(est)} de ${it.endereco}`:''}`);
+  await devRecalcStatus();
+  beep(true); toast('✓ Item excluído'+(est?' — estorno de '+fmt(est)+' em '+it.endereco:''));
+  renderDevItens(); renderVendaItens(); loadDevPill(); prtPill();
+}
+// recalcula o status da devolução pelos itens que sobraram (mesma regra do "Reabrir")
+async function devRecalcStatus(){
+  const d=DEV_CUR; if(!d||d.status==='CANCELADA') return;
+  const tot=DEV_ITENS.length, pend=DEV_ITENS.filter(i=>i.tratativa==='PENDENTE').length, aprt=DEV_ITENS.filter(i=>i.tratativa!=='PENDENTE'&&!i.protheus_ok).length, cx=d.cix_status;
+  const novo=cx==='ENVIADO'?'AGUARDANDO CIX':cx==='OBS'?'RETORNO CIX':(!tot||pend===tot)?(cx==='OK'&&tot?'EM TRATATIVA':'RECEBIDA'):pend>0||cx!=='OK'?'EM TRATATIVA':aprt?'AGUARDANDO PROTHEUS':'CONCLUIDA';
+  if(novo!==d.status){ const {error}=await getSB().from('dev_devolucoes').update({status:novo}).eq('id',d.id); if(error) toast('Status não atualizado: '+error.message,1); }
+  await devRefreshHead();
 }
 function devEditar(){
   const d=DEV_CUR; DEV_EDIT_ID=d.id; dnLimpar();
